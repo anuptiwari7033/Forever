@@ -7,7 +7,7 @@
     "dev": "nodemon server.js",
     "server": "nodemon server.js",
     "start": "node server.js",
-    "test": "node --test __tests__/"
+    "test": "node --test --test-force-exit __tests__/*.test.js"
   },
   "author": "",
   "license": "ISC",

@@ -8,7 +8,7 @@ const NewsletterBox = () => {
         Subscribe now & get 20% off
       </p>
       <p className="text-gray-400 mt-3">
-        Lorem ipsum, dolor sit amet consectetur adipisicing elit. Iure, quos!
+        Get new arrivals and offers by email.
       </p>
 
       <form
