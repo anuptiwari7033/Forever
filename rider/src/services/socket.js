@@ -24,7 +24,7 @@ export const identifyRider = (backendUrl, riderId, token) => {
 
 export const joinOrderRoom = (backendUrl, orderId) => {
   const s = getSocket(backendUrl);
-  s.emit("join-order", { orderId });
+  s.emit("join-order", { orderId, token: localStorage.getItem("riderToken") });
   return s;
 };
 

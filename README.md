@@ -14,7 +14,7 @@ Quick delivery needs four groups of people to see the same order at the same mom
 
 **Store**
 - Product listing, search, filters and cart
-- Cash on delivery and Stripe checkout, with the order total calculated on the server
+- Cash on delivery and Stripe checkout
 - Admin panel for products and orders
 
 **Forever Minutes**
@@ -22,6 +22,7 @@ Quick delivery needs four groups of people to see the same order at the same mom
 - Rider assignment: a queue per store offers each order to the nearest online rider, then to the next one if it is rejected
 - Live rider location, remaining distance and ETA over Socket.IO, shown on Leaflet maps
 - Store panel with packing status, daily product sales and month-to-date totals
+- Order totals and coupon discounts calculated on the server
 - Saved addresses, coupons, wallet balance and in-app notifications
 
 ## Technology stack
@@ -139,13 +140,11 @@ Send the JWT in a `token` header.
 | POST | `/api/store/order/mark-packed` | Store | Mark an order as packed |
 | POST | `/api/store/sales/daily`, `/monthly` | Store | Sales reports |
 
-**Socket events:** `rider-connected`, `store-connected`, `customer-connected` (all need a token), `join-order`, `location-update`, `new-order`, `order-status-update`.
+**Socket events:** `rider-connected`, `store-connected`, `customer-connected`, `join-order` (all need a token), `location-update`, `new-order`, `order-status-update`.
 
 ## Future improvements
 
-- Calculate Forever Minutes order totals on the server, as the main store already does
 - Connect the "Pay online" and "Wallet" options in Forever Minutes to real payments
-- Allow only the people involved in an order to join its live-tracking room
 - Move the queue back to Redis so the backend can run on more than one server
 - Add Razorpay
 

@@ -1,3 +1,5 @@
+import jwt from "jsonwebtoken";
+import minuteOrderModel from "../../minutes/models/minuteOrderModel.js";
 import {
   acceptOrder,
   rejectOrder,
@@ -14,12 +16,31 @@ const requireRider = (socket) => {
   return socket.riderId;
 };
 
+// Only the customer who ordered, the assigned rider and the admin may follow an order.
+const canFollowOrder = async (orderId, token) => {
+  const decoded = jwt.verify(token, process.env.JWT_SECRET);
+  // the admin token is a signed string, see middleware/adminAuth.js
+  if (typeof decoded === "string") {
+    return decoded === process.env.ADMIN_EMAIL + process.env.ADMIN_PASSWORD;
+  }
+  if (!decoded.id) return false;
+  if (!decoded.role) return !!(await minuteOrderModel.exists({ _id: orderId, userId: decoded.id }));
+  if (decoded.role === "rider") {
+    return !!(await minuteOrderModel.exists({ _id: orderId, riderId: decoded.id }));
+  }
+  return false;
+};
+
 // Registers all Forever Minutes tracking events on a connected socket.
 // Called once per socket from socket/index.js.
 const registerTrackingSocket = (io, socket) => {
-  socket.on(TRACKING_EVENTS.JOIN_ORDER, ({ orderId } = {}) => {
-    if (!orderId) return;
-    socket.join(`order:${orderId}`);
+  socket.on(TRACKING_EVENTS.JOIN_ORDER, async ({ orderId, token } = {}) => {
+    try {
+      if (!orderId || !(await canFollowOrder(orderId, token))) throw new Error();
+      socket.join(`order:${orderId}`);
+    } catch {
+      socket.emit("error", { message: "You cannot follow this order" });
+    }
   });
 
   socket.on(TRACKING_EVENTS.LEAVE_ORDER, ({ orderId } = {}) => {

@@ -30,7 +30,7 @@ export const identifyCustomer = (backendUrl, token) => {
 export const joinOrderRoom = (backendUrl, orderId) => {
   const s = getSocket(backendUrl);
 
-  s.emit("join-order", { orderId });
+  s.emit("join-order", { orderId, token: localStorage.getItem("token") });
 
   return s;
 };

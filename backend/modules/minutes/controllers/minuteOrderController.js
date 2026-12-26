@@ -1,16 +1,18 @@
 import minuteOrderModel from "../models/minuteOrderModel.js";
 import storeModel from "../models/storeModel.js";
 import trackingModel from "../../tracking/models/trackingModel.js";
+import { getMinuteOrderTotals } from "../services/pricingService.js";
 import * as orderService from "../services/minuteOrderService.js";
 
 // Customer: place a new Forever Minutes order.
 export const placeMinuteOrder = async (req, res) => {
   try {
-    const { userId, storeId, items, amount, deliveryFee, discount, couponCode, address, paymentMethod } =
-      req.body;
+    const { userId, storeId, couponCode, address, paymentMethod } = req.body;
 
     const store = await storeModel.findById(storeId);
     if (!store) return res.json({ success: false, message: "Store not found" });
+
+    const { items, amount, deliveryFee, discount } = await getMinuteOrderTotals(req.body);
 
     const order = await orderService.placeOrder({
       userId,

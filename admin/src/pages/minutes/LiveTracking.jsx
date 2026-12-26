@@ -108,7 +108,7 @@ const LiveTracking = ({ token }) => {
     if (!socketRef.current) return;
     orders.forEach((o) => {
       if (!joinedRoomsRef.current.has(o._id)) {
-        socketRef.current.emit("join-order", { orderId: o._id });
+        socketRef.current.emit("join-order", { orderId: o._id, token });
         joinedRoomsRef.current.add(o._id);
       }
     });

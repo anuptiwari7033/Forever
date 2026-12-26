@@ -8,6 +8,8 @@ import { io as connect } from "socket.io-client";
 
 process.env.JWT_SECRET = "test-secret";
 process.env.STRIPE_SECRET_KEY = "sk_test_placeholder";
+process.env.ADMIN_EMAIL = "admin@example.com";
+process.env.ADMIN_PASSWORD = "admin-password";
 
 const { default: Stripe } = await import("stripe");
 const { default: orderModel } = await import("../models/orderModel.js");
@@ -17,6 +19,9 @@ const { default: minuteOrderModel } = await import("../modules/minutes/models/mi
 const { default: riderModel } = await import("../modules/rider/models/riderModel.js");
 const { buildOrder, verifyStripe } = await import("../controllers/orderController.js");
 const { releaseCancelledOrder } = await import("../modules/minutes/services/minuteOrderService.js");
+const { default: couponModel } = await import("../modules/minutes/models/couponModel.js");
+const { default: minuteProductModel } = await import("../modules/minutes/models/minuteProductModel.js");
+const { getMinuteOrderTotals } = await import("../modules/minutes/services/pricingService.js");
 const { default: authUser } = await import("../middleware/auth.js");
 const { default: initSocket } = await import("../socket/index.js");
 
@@ -107,4 +112,55 @@ test("live location needs a real rider token and uses the id inside it", async (
   socket.emit("location-update", { orderId: id(1), riderId: id(6), lat: 1, lng: 1 });
   await seen;
   assert.deepEqual(lookup, { _id: id(1), riderId: id(5) });
+});
+
+test("quick-commerce totals ignore prices and discounts from the browser", async () => {
+  mock.method(minuteProductModel, "find", async () => [{ _id: id(1), name: "Milk", price: 50 }]);
+  mock.method(couponModel, "findOne", async () => ({
+    discountType: "percent", discountValue: 50, maxDiscount: 30, minOrderAmount: 0, expiry: Date.now() + 1000,
+  }));
+  const order = { storeId: id(2), items: [{ productId: id(1), price: 1, quantity: 2 }], amount: 1, discount: 99 };
+  assert.equal((await getMinuteOrderTotals(order)).amount, 115); // 100 + 15 delivery
+  const withCoupon = await getMinuteOrderTotals({ ...order, couponCode: "save" });
+  assert.equal(withCoupon.discount, 30); // capped by the coupon
+  assert.equal(withCoupon.amount, 85);
+});
+
+test("an expired coupon is refused", async () => {
+  mock.method(minuteProductModel, "find", async () => [{ _id: id(1), name: "Milk", price: 50 }]);
+  mock.method(couponModel, "findOne", async () => ({ expiry: 1, minOrderAmount: 0 }));
+  await assert.rejects(
+    getMinuteOrderTotals({ storeId: id(2), items: [{ productId: id(1), quantity: 1 }], couponCode: "OLD" }),
+    /expired/
+  );
+});
+
+test("only people involved in an order can follow it live", async (t) => {
+  const server = http.createServer();
+  const io = initSocket(server);
+  await new Promise((r) => server.listen(0, r));
+  t.after(() => io.close());
+  mock.method(minuteOrderModel, "exists", async (q) => q.userId === id(9) || q.riderId === id(5));
+
+  const follow = async (payload) => {
+    const socket = connect(`http://localhost:${server.address().port}`, { transports: ["websocket"], forceNew: true });
+    await new Promise((r) => socket.once("connect", r));
+    const result = new Promise((r) => {
+      socket.once("error", () => r(false));
+      socket.once("ping-room", () => r(true));
+    });
+    socket.emit("join-order", { orderId: id(1), token: payload && jwt.sign(payload, "test-secret") });
+    const timer = setInterval(() => io.to(`order:${id(1)}`).emit("ping-room"), 10);
+    const joined = await result;
+    clearInterval(timer);
+    socket.close();
+    return joined;
+  };
+
+  assert.equal(await follow(null), false);
+  assert.equal(await follow({ id: id(8) }), false); // another customer
+  assert.equal(await follow({ id: id(6), role: "rider" }), false); // another rider
+  assert.equal(await follow({ id: id(9) }), true); // the customer
+  assert.equal(await follow({ id: id(5), role: "rider" }), true); // the assigned rider
+  assert.equal(await follow("admin@example.comadmin-password"), true);
 });

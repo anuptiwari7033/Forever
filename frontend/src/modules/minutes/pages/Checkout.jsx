@@ -75,7 +75,7 @@ const Checkout = () => {
   amount: total,
   deliveryFee,
   discount,
-  couponCode,
+  couponCode: discount > 0 ? couponCode : "",
   address: {
     addressLine: selectedAddress.addressLine,
     location: {
