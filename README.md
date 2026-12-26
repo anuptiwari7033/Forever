@@ -1,297 +1,153 @@
-# Forever — Ecommerce + Forever Minutes
+# Forever: Online Store and Quick-Commerce Platform
 
-This is your existing MERN ecommerce project, extended with a new
-**Forever Minutes** quick-commerce module (Blinkit/Zepto style), a rider
-delivery app, and admin management screens — without modifying how the
-existing ecommerce site works.
+A full-stack shopping platform with two parts: a fashion store, and **Forever Minutes**, a quick-commerce module where nearby stores pack orders and riders deliver them with live tracking on a map.
 
+Four React apps (customer, admin, store, rider) share one Node.js backend.
+
+![Customer app home page](docs/storefront.png)
+
+## Problem statement
+
+Quick delivery needs four groups of people to see the same order at the same moment: the customer, the store, the rider and the admin. The hard part is assignment. Each order should go to the nearest free rider, never to two riders at once, and it must not be lost when nobody is available or the server restarts.
+
+## Key features
+
+**Store**
+- Product listing, search, filters and cart
+- Cash on delivery and Stripe checkout
+- Admin panel for products and orders
+
+**Forever Minutes**
+- Nearby store search, based on each store's delivery radius
+- Rider assignment: a queue per store offers each order to the nearest online rider, then to the next one if it is rejected
+- Live rider location, remaining distance and ETA over Socket.IO, shown on Leaflet maps
+- Store panel with packing status, daily product sales and month-to-date totals
+- Order totals and coupon discounts calculated on the server
+- Saved addresses, coupons, wallet balance and in-app notifications
+
+## Technology stack
+
+| Area | Tools |
+|---|---|
+| Frontend | React, Vite, Tailwind CSS, React Router, Leaflet |
+| Backend | Node.js, Express, Socket.IO |
+| Database | MongoDB with Mongoose |
+| Auth | JWT with separate customer, rider, store and admin access; bcrypt |
+| Services | Stripe (payments), Cloudinary (images) |
+| Tooling | Docker Compose, ESLint, Node test runner |
+
+## System architecture
+
+```mermaid
+flowchart LR
+  C[Customer app] --> API
+  A[Admin app] --> API
+  S[Store app] --> API
+  R[Rider app] --> API
+  API[Express API + Socket.IO] --> DB[(MongoDB)]
+  API --> Q[Rider assignment queue, one per store]
+  Q --> DB
+  API --> ST[Stripe]
+  API --> CL[Cloudinary]
 ```
-frontend/   customer app (existing ecommerce + new Forever Minutes module)
-admin/      existing admin panel (extended with Forever Minutes screens)
-rider/      new standalone React app for delivery riders
-store/      new standalone React app for store owners/managers
-backend/    single existing backend (extended with new modules)
-```
 
----
+**How an order gets a rider**
 
-# Changelog — Redis + BullMQ rider-assignment upgrade
+1. A new order joins its store's queue.
+2. The queue finds the nearest online rider of that store (Haversine distance).
+3. An atomic MongoDB update reserves the order for that rider, so it cannot be offered twice.
+4. If the rider rejects it, the next nearest rider gets the offer. If nobody is free, the order waits and is retried.
+5. After a restart, waiting orders are loaded again from MongoDB.
 
-This release reworks rider assignment onto a **Redis-backed BullMQ queue**,
-fixes the bugs that stopped it booting, and documents how to run everything
-with Docker. The existing rider **Accept / Reject** flow is unchanged — only
-queue-based dispatch was added around it.
+> The queue runs in memory, so the backend must run as a single process. An earlier version used BullMQ and Redis. The Redis connection file and packages are still in the repo but the running code does not use them.
 
-## Why it wasn't working before (bugs fixed)
-
-| # | Problem | Fix |
-|---|---------|-----|
-| 1 | Redis client had no `maxRetriesPerRequest: null` → BullMQ Workers **throw** on start. | Set it in `config/redis.js` for every client. |
-| 2 | **No BullMQ Worker existed** — jobs were added but never processed, so FIFO, retry, backoff and duplicate-prevention were all dead config. | Added a real per-store `Worker` (concurrency 1). |
-| 3 | No Redis to connect to (no `docker-compose`, no `.env.example`) → connection errors on boot ("bhut sara error"). | Added `docker-compose.yml`, `backend/Dockerfile`, `backend/.env.example`. |
-| 4 | Garbled duplicated line in `markDelivered` (two `emitToStoreRoom` calls mashed into a `sendNotification`). | Cleaned up. |
-| 5 | Rider app never showed the "busy rider" nudge or pending count. | Implemented in the rider dashboard. |
-| 6 | Queue was lost on restart (no recovery). | Added `resumePendingQueues()` on boot + Redis AOF persistence. |
-| 7 | `ioredis@5.3.3` predates the `moveToDelayed(token)` / `DelayedError` API used here. | Bumped to `ioredis@^5.4.2` (BullMQ stays `^5.61.2`, resolves to 5.79). |
-
-## How rider assignment works now
-
-One **Queue + Worker + QueueEvents per store** → `store_<storeId>_order_queue`.
-
-1. **New order** → job added (`jobId = orderId`, so it can never be queued
-   twice). *(req 1, 2, 12)*
-2. **Worker, concurrency 1** pulls jobs in order → strict **FIFO**. *(req 3)*
-3. It offers the order to the **nearest ONLINE rider of that store**, minus
-   anyone who already rejected it or already holds an offer. *(req 4, 9)*
-4. **All riders busy?** The job is parked with BullMQ `moveToDelayed()` +
-   `DelayedError` — a genuine delayed job that still lives in Redis and counts
-   as "pending". The order is **never rejected**; the customer keeps seeing
-   *"Searching for Rider"* and the store sees it waiting. *(req 5)*
-5. **A rider frees up / comes online** → that store's delayed jobs are
-   `promote()`d so the worker retries instantly and sends a fresh popup. *(req 4, 7)*
-6. **Rider Accepts** → order removed from queue, flow unchanged. **Rider
-   Rejects** → order re-queued and offered to the next-nearest rider; if none,
-   it waits again. *(req 8)*
-7. **Duplicate-safe**: worker concurrency 1 + `jobId = orderId` + an atomic
-   `findOneAndUpdate` guard means the same order is never offered to two riders,
-   even if many riders come online at once. *(req 12)*
-8. **Realtime**: Socket.IO events (`new-order`, `order-status-update`,
-   `store-pending-count-update`) update customer, rider and store live. *(req 10, 11)*
-9. **Retry / failed handling**: transient DB/Redis errors retry with
-   exponential backoff (`attempts: 5`), then land in the kept failed set and are
-   logged via `QueueEvents`. *(req 14)*
-10. **Survives restart**: Redis runs with `--appendonly yes`, and on boot
-    `resumePendingQueues()` re-attaches every store's worker and re-enqueues any
-    order still waiting for a rider. *(req 13)*
-
-## Files changed / added in this release
-
-| File | Change | Purpose |
-|------|--------|---------|
-| `backend/config/redis.js` | rewritten | `maxRetriesPerRequest: null`, reconnect strategy, `createRedisConnection()` factory (Workers need their own blocking connection). |
-| `backend/modules/minutes/queue/minuteOrderQueue.js` | rewritten | Per-store Queue + Worker + QueueEvents; nearest-rider offer; `moveToDelayed` waiting; promote-on-free; retry/failed handling; `resumePendingQueues()`; `closeAllQueues()`. |
-| `backend/modules/minutes/services/minuteOrderService.js` | modified | Fixed mashed `markDelivered` line; `rejectOrder` now re-queues the declined order (req 8). Accept/Reject logic unchanged. |
-| `backend/server.js` | modified | Runs `resumePendingQueues()` after DB connects; graceful `SIGINT`/`SIGTERM` shutdown of workers. |
-| `backend/package.json` | modified | `ioredis` → `^5.4.2`. |
-| `backend/.env.example` | added | `REDIS_URL`, `MONGODB_URI`, `JWT_SECRET`, Cloudinary keys. |
-| `backend/Dockerfile` | added | Containerizes the backend (Node 20 alpine). |
-| `backend/.dockerignore` | added | Keeps `node_modules`/`.env` out of the image. |
-| `docker-compose.yml` (root) | added | Redis (persistent) + MongoDB + backend, one command. |
-| `rider/src/pages/Dashboard.jsx` | modified | Shows *"Complete your current delivery as soon as possible."* + `Pending Orders: X`, live over sockets (req 6). |
-| `store/src/pages/Dashboard.jsx` | modified | Realtime "N orders waiting for a rider" badge (req 11). |
-| `README.md` | modified | This changelog + Docker/queue docs. |
-
-## Requirement coverage
-
-| Req | Summary | Where |
-|-----|---------|-------|
-| 1 | Every order added to a BullMQ queue | `addOrderToQueue` (queue) |
-| 2 | Store-specific queues | `store_<storeId>_order_queue` |
-| 3 | FIFO | Worker `concurrency: 1` |
-| 4 | Online rider → offer nearest immediately | `processAssignment` |
-| 5 | All busy → keep waiting, "Searching for Rider" | `moveToDelayed` + delayed count |
-| 6 | Rider "finish delivery" msg + `Pending Orders: X` | `rider/.../Dashboard.jsx` |
-| 7 | On delivery complete → offer next waiting job | `markDelivered` → `assignNextStoreOrder` |
-| 8 | Reject → offer another rider / requeue | `rejectOrder` |
-| 9 | Never assign across stores | store-scoped queue + rider filter |
-| 10 | Customer realtime socket updates | `order-status-update` etc. |
-| 11 | Store dashboard realtime | `new-order` / `store-pending-count-update` |
-| 12 | No duplicate assignment | concurrency 1 + `jobId` + atomic update |
-| 13 | Survives restart | Redis AOF + `resumePendingQueues()` |
-| 14 | Retry + failed-job handling | `attempts`/backoff + `QueueEvents` |
-| 15 | Docs + production code | this README |
-
-> **Version note:** keep `bullmq@^5.61.2` and `ioredis@^5.4.2` (or newer).
-> Older versions lack the `moveToDelayed(timestamp, token)` / `DelayedError`
-> API the waiting logic depends on.
-
----
-
-## Store-scoped riders (added later)
-
-Riders now pick **one store** at signup and only ever get order offers for
-that store — `assignNearestRider` filters candidate riders by
-`order.storeId`, not just distance. A rider working for Store A will never
-see an order placed at Store B. Each store also gets its own login
-(`email`/`password`, set by the admin when the store is created) for the
-new **Store panel** app, which shows:
-
-- Live new-order notifications ("please pack this order")
-- Which rider accepted (name, phone, vehicle, rating) — or **"Waiting for a
-  rider"** if none has accepted yet
-- A "Mark as packed" button per order
-
-## Location picker, store sales, category browsing (added later)
-
-- **Location picker**: Forever Minutes home page defaults to the customer's
-  GPS location, with a "Deliver elsewhere" button that opens a tap-to-pin
-  OpenStreetMap picker (no geocoding API needed) — useful for ordering to a
-  family member's address. Nearby-store search always re-runs against
-  whichever location is active, and still respects each store's `radiusKm`
-  (so "no stores near you" still shows correctly for out-of-range picks).
-- **Store sales**: the Store panel's new **Sales** page shows (a) a single
-  day's product-by-product sales + total (only counts orders that reached
-  "delivered"), and (b) a running day-by-day total from the 1st of the
-  current month to today, with a grand total.
-- **Category browsing**: categories now have a `group` (section header,
-  e.g. "Grocery & Kitchen") in addition to their `name` (the tile, e.g.
-  "Vegetables & Fruits") — set these in the admin's new **Categories**
-  page. **Important**: a category's `name` must exactly match the
-  `category` text you type on a product in **Minutes Products**, or that
-  product won't be picked up under any category tile. Opening a store now
-  shows its categories grouped by section first; tapping one drills into
-  that category's products for that store.
-
-## What was reused vs. added
-
-- **Authentication**: customers use the exact same login/JWT/`authUser`
-  middleware as the existing ecommerce site — Forever Minutes does not add
-  a second login. Riders are a separate collection with their own
-  `riderAuth` middleware (same JWT pattern, different `role` claim), because
-  the spec calls for the rider app to have its own login.
-- **Admin auth**: reused `adminAuth` exactly as-is for all new Forever
-  Minutes admin endpoints.
-- **Existing ecommerce files** (`backend/controllers`, `backend/models`,
-  `backend/routes`, `backend/middleware`, and every file under
-  `frontend/src` outside of `frontend/src/modules/minutes`) are untouched,
-  with two deliberate, additive exceptions:
-  1. `frontend/src/pages/Home.jsx` — added a two-button switcher
-     (`Ecommerce` / `Forever Minutes`) at the very top, as requested. No
-     existing lines were removed.
-  2. `frontend/src/App.jsx` and `backend/server.js` — added new
-     imports/routes alongside the existing ones.
-
-## Backend module layout
-
-The prompt asked for a `backend/src/modules/...` layout that also included
-`ecommerce`. Since the existing ecommerce code already has a working flat
-layout (`controllers/`, `models/`, `routes/`, `middleware/`) and the brief
-also says *"do not rewrite existing modules unnecessarily"*, I left the
-ecommerce code exactly where it was and only used the modular
-`controller/model/route/service` layout for the **new** code:
+## Folder structure
 
 ```
 backend/
-  modules/
-    minutes/        stores, products, categories, orders, addresses, coupons, wallet
-    rider/           rider model, auth, profile, order actions
-    tracking/        geo helpers, live-location socket handlers, checkpoint model
-    notification/    in-app notifications (DB + socket push)
-  socket/            Socket.IO bootstrap, shared io instance
-  constants/         order status / socket event name constants
+  controllers/ models/ routes/   store features
+  modules/minutes/               stores, orders, queue, coupons, wallet
+  modules/rider/ store/          rider and store accounts
+  modules/tracking/              distance, ETA and live location
+  modules/notification/
+  socket/                        Socket.IO setup and authentication
+  __tests__/
+frontend/   customer app
+admin/      admin panel
+store/      store panel
+rider/      rider app
 ```
 
-If you'd prefer the existing ecommerce code physically moved into
-`modules/ecommerce/` too, that's a bigger, riskier refactor of already-working
-code — happy to do it as a follow-up if you want it.
+## Installation
 
-## Order flow & live tracking, in one paragraph
-
-Customer places an order → backend finds the nearest **online** rider
-(Haversine distance, no external routing API) and offers them the order over
-a Socket.IO room (`new-order`) → rider accepts/rejects (`accept-order` /
-`reject-order`, auto-reassigns on reject) → rider marks arrived at store →
-pickup → the rider app streams `navigator.geolocation.watchPosition()` ticks
-over `location-update` → the customer's map (React-Leaflet + OpenStreetMap
-tiles) re-renders the rider marker, remaining distance and ETA in real time →
-arrival within 50m of the customer auto-fires "I am at this location" →
-rider confirms delivery. Only meaningful checkpoints are written to Mongo
-(`trackingModel`); the live GPS point itself is a single in-place field on
-the order document, never a growing per-second array.
-
-## Rider assignment queue (Redis + BullMQ)
-
-Rider assignment runs on a **Redis-backed BullMQ queue, one queue per store**
-(`store_<storeId>_order_queue`). This is what makes orders survive a backend
-restart and prevents two riders from grabbing the same order.
-
-- **New order → job added** to that store's queue (`jobId = orderId`, so the
-  same order can never be queued twice).
-- A **Worker (concurrency 1 per store)** offers the order to the **nearest
-  online rider** — strict FIFO, one job at a time.
-- **All riders busy?** The job is parked with BullMQ `moveToDelayed` (a real
-  "check again later" job that still lives in Redis and is counted as pending),
-  so the customer keeps seeing *"Searching for Rider"* and the store sees the
-  order waiting — it is never rejected.
-- **Rider frees up / comes online** → the store's delayed jobs are `promote()`d
-  so the worker retries immediately and sends a fresh popup (manual
-  Accept/Reject is unchanged).
-- **Rider rejects** → the order is re-queued and offered to the next-nearest
-  rider of the *same* store (never another store).
-- **Retry / failed handling**: transient DB/Redis errors retry with
-  exponential backoff (`attempts: 5`), then land in the failed set (kept +
-  logged via `QueueEvents`). Redis persistence (`--appendonly yes`) means the
-  whole queue survives a restart, and `resumePendingQueues()` re-attaches the
-  workers on boot.
-
-> Requires a running Redis. The queue needs `ioredis@^5.4` and
-> `bullmq@^5.61` — older versions are missing the `moveToDelayed(token)` /
-> `DelayedError` API used here, so don't downgrade them.
-
-## Running it
-
-Each app needs its own `.env` (copy the provided `.env.example` in
-`backend/`, `frontend/`, `admin/`, `rider/`). Start with the backend env:
+You need Node.js 22+ and MongoDB.
 
 ```bash
-cd backend && cp .env.example .env   # then fill in MONGODB_URI, JWT_SECRET, etc.
+git clone https://github.com/anuptiwari7033/Forever.git
+cd Forever
+
+# backend, http://localhost:4000
+cd backend
+cp .env.example .env      # then fill in the values
+npm install
+npm run dev
 ```
 
-### Option A — Docker (recommended, since you have Docker installed)
-
-The repo ships a `docker-compose.yml` at the root with **Redis + MongoDB +
-backend**. From the project root:
+Run each app in its own terminal (`frontend`, `admin`, `store`, `rider`):
 
 ```bash
-# 1) Start everything (Redis, Mongo, backend API on :4000)
-docker compose up -d --build
-
-# 2) Follow backend logs
-docker compose logs -f backend
-
-# 3) Stop everything
-docker compose down            # add -v to also wipe the redis/mongo volumes
+cd frontend
+cp .env.example .env
+npm install
+npm run dev
 ```
 
-If you only want Redis in Docker and prefer to run the backend with npm
-(handy while developing):
+To run the backend and database with Docker, fill in `backend/.env`, then run `docker compose up --build`.
 
-```bash
-docker compose up -d redis     # Redis on localhost:6379
-cd backend && npm install && npm run server
-```
+Run the backend tests with `npm test` in `backend`. They need no database or Stripe account.
 
-> Using MongoDB Atlas instead of the bundled Mongo? Delete the `mongo`
-> service from `docker-compose.yml`, and set `MONGODB_URI` in `backend/.env`
-> to your Atlas connection string.
+## Environment variables
 
-### Option B — everything with npm (needs Redis running yourself)
+**backend/.env**
 
-```bash
-cd backend && npm install && npm run server   # http://localhost:4000
-cd frontend && npm install && npm run dev      # customer app
-cd admin && npm install && npm run dev         # admin panel
-cd rider && npm install && npm run dev         # rider app, http://localhost:5175
-cd store && npm install && npm run dev         # store panel, http://localhost:5176
-```
+| Name | Purpose |
+|---|---|
+| `PORT` | API port, 4000 by default |
+| `MONGODB_URI` | MongoDB connection string |
+| `JWT_SECRET` | Long random string that signs logins |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Admin panel login |
+| `CLOUDINARY_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_SECRET_KEY` | Image uploads |
+| `STRIPE_SECRET_KEY` | Stripe checkout; use a test key locally |
 
-The four frontends run with npm regardless of option; only the backend +
-Redis + Mongo are containerized. All four frontends point at the same backend
-via `VITE_BACKEND_URL`.
+**Each React app**: `VITE_BACKEND_URL`, for example `http://localhost:4000`.
 
-## Seeding data
+## API overview
 
-There's no seed script yet — use the admin panel's new **Stores**,
-**Minutes Products**, and (for categories) a quick POST to
-`/api/minutes/category/add` to create your first store/category/products
-before placing a test order. Ask and I can add a seed script.
+Send the JWT in a `token` header.
 
-## Honest scope note
+| Method | Path | Access | Purpose |
+|---|---|---|---|
+| POST | `/api/user/register`, `/api/user/login` | Public | Customer accounts |
+| GET | `/api/product/list` | Public | All products |
+| POST | `/api/cart/add`, `/update`, `/get` | Customer | Cart |
+| POST | `/api/order/place`, `/api/order/stripe` | Customer | Place an order |
+| POST | `/api/order/verifystripe` | Customer | Confirm payment with Stripe |
+| GET | `/api/minutes/store/nearby` | Public | Stores that deliver to a location |
+| POST | `/api/minutes/order/place`, `/cancel` | Customer | Quick-commerce orders |
+| GET | `/api/tracking/live/:orderId` | Customer | Current order location |
+| POST | `/api/rider/toggle-status` | Rider | Go online or offline |
+| POST | `/api/rider/order/accept`, `/reject`, `/pickup`, `/delivered` | Rider | Delivery steps |
+| POST | `/api/store/order/mark-packed` | Store | Mark an order as packed |
+| POST | `/api/store/sales/daily`, `/monthly` | Store | Sales reports |
 
-This is a large amount of new surface area (3 frontends + a real-time
-backend). Every file here is real, wired-up code — not a stub — but a
-project this size benefits from a real test pass against a running MongoDB
-instance and a live Socket.IO connection, which I can't fully do in this
-environment. Test the order flow end-to-end (place → assign → accept →
-pickup → deliver) first; that's the path most likely to need a small fix
-once it's running against real data.
+**Socket events:** `rider-connected`, `store-connected`, `customer-connected`, `join-order` (all need a token), `location-update`, `new-order`, `order-status-update`.
+
+## Future improvements
+
+- Connect the "Pay online" and "Wallet" options in Forever Minutes to real payments
+- Move the queue back to Redis so the backend can run on more than one server
+- Add Razorpay
+
+## Credits
+
+The fashion store started from [Imtiaz4530](https://github.com/Imtiaz4530)'s MERN e-commerce project, which is the first three commits here. Forever Minutes, the store and rider apps and the admin additions were built on top of it by [Anup Tiwari](https://github.com/anuptiwari7033).

@@ -157,7 +157,7 @@ export const rejectOrder = async (orderId, riderId) => {
   emitToOrderRoom(orderId, TRACKING_EVENTS.REJECT_ORDER, { orderId, riderId });
   emitToStoreRoom(order.storeId.toString(), "order-status-update", order);
 
-  // Put the declined order back into the store's BullMQ queue so the worker
+  // Put the declined order back into the store's queue so the worker
   // offers it to the next-nearest online rider (or keeps it waiting if none). (req 8)
   if (order.status === MINUTE_ORDER_STATUS.SEARCHING_RIDER) {
     await minuteOrderQueue.addOrderToQueue(order._id, order.storeId);
@@ -253,8 +253,28 @@ export const markDelivered = async (orderId, riderId) => {
 // Called on every `location-update` socket event. Deliberately does NOT
 // write to Mongo on every tick beyond a single in-place field update on the
 // order (no history array growth) — see minuteOrderModel.currentRiderLocation.
+// After a customer cancels: free the assigned rider (otherwise they stay
+// "on_delivery" forever), drop the order from the queue and update live screens.
+export const releaseCancelledOrder = async (order) => {
+  if (order.riderId) {
+    await riderModel.findOneAndUpdate(
+      { _id: order.riderId, currentOrderId: order._id },
+      { status: RIDER_STATUS.ONLINE, currentOrderId: null }
+    );
+    emitToRiderRoom(order.riderId.toString(), "order-status-update", order);
+  }
+
+  await minuteOrderQueue.removeOrderFromQueue(order._id, order.storeId);
+  emitToOrderRoom(order._id.toString(), "order-status-update", order);
+  emitToStoreRoom(order.storeId.toString(), "order-status-update", order);
+
+  // the freed rider can take the next waiting order
+  await assignOrderToNearestRider(order.storeId);
+};
+
 export const updateRiderLiveLocation = async ({ orderId, riderId, lat, lng }) => {
-  const order = await minuteOrderModel.findById(orderId);
+  // only the rider assigned to this order may move it on the map
+  const order = await minuteOrderModel.findOne({ _id: orderId, riderId });
   if (!order) return null;
 
   const riderLocation = { lat, lng };

@@ -1,7 +1,6 @@
 import React, { useContext, useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import { ShopContext } from "../context/ShopContext";
-import { assets } from "../assets/assets";
 import RelatedProduct from "../components/RelatedProduct";
 
 const Product = () => {
@@ -52,14 +51,6 @@ const Product = () => {
         {/* PRODUCT INFO */}
         <div className="flex-1 ">
           <h1 className="font-medium text-2xl my-2">{productData.name}</h1>
-          <div className="flex items-center gap-1 mt-2">
-            <img className="w-3.5" src={assets.star_icon} alt="" />
-            <img className="w-3.5" src={assets.star_icon} alt="" />
-            <img className="w-3.5" src={assets.star_icon} alt="" />
-            <img className="w-3.5" src={assets.star_icon} alt="" />
-            <img className="w-3.5" src={assets.star_dull_icon} alt="" />
-            <p className="pl-2">(122)</p>
-          </div>
           <p className="mt-5 text-3xl font-medium">
             {currency}
             {productData.price}
@@ -94,32 +85,23 @@ const Product = () => {
 
           <div className="text-sm text-gray-500 mt-5 flex flex-col gap-1">
             <p>100% Original Product.</p>
-            <p>Cash o delivery is available on this product.</p>
+            <p>Cash on delivery is available on this product.</p>
             <p>Easy return and exchange policy within 7 days.</p>
           </div>
         </div>
       </div>
 
-      {/* DESCRIPTION AND REVIEW SECTION */}
+      {/* DESCRIPTION SECTION */}
       <div className="mt-20">
         <div className="flex">
           <b className="border px-5 py-3 text-sm ">Description</b>
-          <p className="border px-5 py-3 text-sm ">Reviews (122)</p>
         </div>
         <div className="flex flex-col gap-4 border px-6 py-6 text-sm text-gray-500">
           <p>
-            Lorem ipsum dolor sit amet consectetur adipisicing elit. Repudiandae
-            dolor, consequuntur totam nostrum praesentium distinctio accusamus
-            assumenda architecto alias veritatis autem. Non facilis alias
-            quaerat quasi cumque nisi. Suscipit cupiditate perspiciatis
-            laudantium error quibusdam facere, praesentium delectus cum rerum
-            tempore laboriosam temporibus. Id voluptatibus quia, optio provident
-            nesciunt debitis. Harum!
+            Check the size options before you order.
           </p>
           <p>
-            Lorem ipsum dolor sit, amet consectetur adipisicing elit. Qui quos
-            deleniti corrupti dolore commodi deserunt, dicta ipsam ex nemo
-            animi.
+            Images may look slightly different from the product.
           </p>
         </div>
       </div>

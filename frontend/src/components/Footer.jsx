@@ -8,9 +8,7 @@ const Footer = () => {
           <img src={assets.logo} className="mb-5 w-32" alt="" />
 
           <p className="w-full md:w-2/3 text-gray-600">
-            Lorem ipsum dolor sit amet consectetur, adipisicing elit. Quam
-            itaque distinctio et quas? Voluptatum in sit architecto repellendus
-            similique fugit.
+            Everyday fashion, plus quick delivery from stores near you.
           </p>
         </div>
 

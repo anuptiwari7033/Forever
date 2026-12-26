@@ -1,34 +1,16 @@
 import couponModel from "../models/couponModel.js";
+import { getCouponDiscount } from "../services/pricingService.js";
 
 export const applyCoupon = async (req, res) => {
   try {
     const { code, orderAmount } = req.body;
-    const coupon = await couponModel.findOne({ code: code.toUpperCase(), isActive: true });
-
-    if (!coupon) return res.json({ success: false, message: "Invalid coupon code" });
-    if (coupon.expiry < Date.now()) return res.json({ success: false, message: "Coupon expired" });
-    if (orderAmount < coupon.minOrderAmount) {
-      return res.json({
-        success: false,
-        message: `Minimum order amount is ${coupon.minOrderAmount}`,
-      });
-    }
-
-    let discount =
-      coupon.discountType === "percent"
-        ? (orderAmount * coupon.discountValue) / 100
-        : coupon.discountValue;
-
-    if (coupon.maxDiscount) discount = Math.min(discount, coupon.maxDiscount);
-
+    const { discount, coupon } = await getCouponDiscount(code, Number(orderAmount));
     res.json({ success: true, discount, coupon });
   } catch (e) {
-    console.log(e);
     res.json({ success: false, message: e.message });
   }
 };
 
-// Admin
 export const createCoupon = async (req, res) => {
   try {
     const { code, discountType, discountValue, minOrderAmount, maxDiscount, expiry } = req.body;

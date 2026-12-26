@@ -1,16 +1,18 @@
 import minuteOrderModel from "../models/minuteOrderModel.js";
 import storeModel from "../models/storeModel.js";
 import trackingModel from "../../tracking/models/trackingModel.js";
+import { getMinuteOrderTotals } from "../services/pricingService.js";
 import * as orderService from "../services/minuteOrderService.js";
 
 // Customer: place a new Forever Minutes order.
 export const placeMinuteOrder = async (req, res) => {
   try {
-    const { userId, storeId, items, amount, deliveryFee, discount, couponCode, address, paymentMethod } =
-      req.body;
+    const { userId, storeId, couponCode, address, paymentMethod } = req.body;
 
     const store = await storeModel.findById(storeId);
     if (!store) return res.json({ success: false, message: "Store not found" });
+
+    const { items, amount, deliveryFee, discount } = await getMinuteOrderTotals(req.body);
 
     const order = await orderService.placeOrder({
       userId,
@@ -46,7 +48,7 @@ export const listCustomerOrders = async (req, res) => {
 export const getMinuteOrderById = async (req, res) => {
   try {
     const { orderId } = req.params;
-    const order = await minuteOrderModel.findById(orderId);
+    const order = await minuteOrderModel.findOne({ _id: orderId, userId: req.body.userId });
     if (!order) return res.json({ success: false, message: "Order not found" });
 
     const checkpoints = await trackingModel.find({ orderId }).sort({ date: 1 });
@@ -69,7 +71,9 @@ export const cancelMinuteOrder = async (req, res) => {
     }
 
     order.status = "cancelled";
+    order.pendingOfferRiderId = null;
     await order.save();
+    await orderService.releaseCancelledOrder(order);
 
     res.json({ success: true, order });
   } catch (e) {
