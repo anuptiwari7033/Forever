@@ -19,10 +19,14 @@ export const getWallet = async (req, res) => {
 
 export const creditWallet = async (req, res) => {
   try {
-    const { userId, amount, description } = req.body;
+    const { userId, description } = req.body;
+    const amount = Number(req.body.amount);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return res.json({ success: false, message: "Enter a valid amount" });
+    }
     const wallet = await getOrCreateWallet(userId);
-    wallet.balance += Number(amount);
-    wallet.transactions.push({ type: "credit", amount: Number(amount), description });
+    wallet.balance += amount;
+    wallet.transactions.push({ type: "credit", amount, description });
     await wallet.save();
     res.json({ success: true, wallet });
   } catch (e) {
@@ -33,13 +37,17 @@ export const creditWallet = async (req, res) => {
 
 export const debitWallet = async (req, res) => {
   try {
-    const { userId, amount, description } = req.body;
+    const { userId, description } = req.body;
+    const amount = Number(req.body.amount);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return res.json({ success: false, message: "Enter a valid amount" });
+    }
     const wallet = await getOrCreateWallet(userId);
-    if (wallet.balance < Number(amount)) {
+    if (wallet.balance < amount) {
       return res.json({ success: false, message: "Insufficient wallet balance" });
     }
-    wallet.balance -= Number(amount);
-    wallet.transactions.push({ type: "debit", amount: Number(amount), description });
+    wallet.balance -= amount;
+    wallet.transactions.push({ type: "debit", amount, description });
     await wallet.save();
     res.json({ success: true, wallet });
   } catch (e) {

@@ -9,9 +9,17 @@ export const getSocket = (backendUrl) => {
   return socket;
 };
 
+let currentToken = null;
+
 export const identifyRider = (backendUrl, riderId, token) => {
   const s = getSocket(backendUrl);
-  s.emit("rider-connected", { riderId, token });
+  const firstTime = currentToken === null;
+  currentToken = token;
+  const identify = () => s.emit("rider-connected", { riderId, token: currentToken });
+
+  // identify now, and again whenever the socket reconnects
+  if (firstTime) s.on("connect", identify);
+  if (s.connected || !firstTime) identify();
 };
 
 export const joinOrderRoom = (backendUrl, orderId) => {

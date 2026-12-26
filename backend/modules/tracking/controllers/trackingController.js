@@ -7,7 +7,7 @@ import trackingModel from "../models/trackingModel.js";
 export const getLiveStatus = async (req, res) => {
   try {
     const { orderId } = req.params;
-    const order = await minuteOrderModel.findById(orderId);
+    const order = await minuteOrderModel.findOne({ _id: orderId, userId: req.body.userId });
     if (!order) return res.json({ success: false, message: "Order not found" });
 
     res.json({
@@ -28,6 +28,9 @@ export const getLiveStatus = async (req, res) => {
 export const getOrderCheckpoints = async (req, res) => {
   try {
     const { orderId } = req.params;
+    const order = await minuteOrderModel.exists({ _id: orderId, userId: req.body.userId });
+    if (!order) return res.json({ success: false, message: "Order not found" });
+
     const checkpoints = await trackingModel.find({ orderId }).sort({ date: 1 });
     res.json({ success: true, checkpoints });
   } catch (e) {

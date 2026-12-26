@@ -1,31 +1,3 @@
-// import { io } from "socket.io-client";
-
-// let socket = null;
-
-// // A single shared socket for the whole customer session — created lazily
-// // so we don't open a connection until the user actually opens Forever Minutes.
-// export const getSocket = (backendUrl) => {
-//   if (!socket) {
-//     socket = io(backendUrl, { transports: ["websocket"], autoConnect: true });
-//   }
-//   return socket;
-// };
-
-// export const joinOrderRoom = (backendUrl, orderId) => {
-//   const s = getSocket(backendUrl);
-//   s.emit("join-order", { orderId });
-//   return s;
-// };
-
-// export const leaveOrderRoom = (backendUrl, orderId) => {
-//   if (!socket) return;
-//   socket.emit("leave-order", { orderId });
-// };
-
-// export const identifyCustomer = (backendUrl, userId) => {
-//   const s = getSocket(backendUrl);
-//   s.emit("customer-connected", { userId });
-// };
 import { io } from "socket.io-client";
 
 let socket = null;
@@ -40,16 +12,19 @@ export const getSocket = (backendUrl) => {
   return socket;
 };
 
-export const identifyCustomer = (backendUrl, token) => {
-  const s = getSocket(backendUrl);
+let currentToken = null;
 
+export const identifyCustomer = (backendUrl, token) => {
   if (!token) return;
 
-  const payload = JSON.parse(atob(token.split(".")[1]));
+  const s = getSocket(backendUrl);
+  const firstTime = currentToken === null;
+  currentToken = token;
+  const identify = () => s.emit("customer-connected", { token: currentToken });
 
-  s.emit("customer-connected", {
-    userId: payload.id,
-  });
+  // identify now, and again whenever the socket reconnects
+  if (firstTime) s.on("connect", identify);
+  if (s.connected || !firstTime) identify();
 };
 
 export const joinOrderRoom = (backendUrl, orderId) => {

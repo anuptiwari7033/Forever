@@ -11,6 +11,6 @@ const notificationRouter = express.Router();
 
 notificationRouter.get("/customer", authUser, listCustomerNotifications);
 notificationRouter.get("/rider", riderAuth, listRiderNotifications);
-notificationRouter.post("/mark-read", markNotificationRead);
+notificationRouter.post("/mark-read", authUser, markNotificationRead);
 
 export default notificationRouter;

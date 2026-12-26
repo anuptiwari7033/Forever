@@ -30,8 +30,11 @@ export const listRiderNotifications = async (req, res) => {
 
 export const markNotificationRead = async (req, res) => {
   try {
-    const { notificationId } = req.body;
-    await notificationModel.findByIdAndUpdate(notificationId, { isRead: true });
+    const { notificationId, userId } = req.body;
+    await notificationModel.findOneAndUpdate(
+      { _id: notificationId, recipientType: "customer", recipientId: userId },
+      { isRead: true }
+    );
     res.json({ success: true, message: "Notification marked as read" });
   } catch (e) {
     console.log(e);

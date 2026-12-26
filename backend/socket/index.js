@@ -1,9 +1,9 @@
 import { Server } from "socket.io";
 import jwt from "jsonwebtoken";
 import { setIO } from "./ioInstance.js";
+import registerTrackingSocket from "../modules/tracking/sockets/trackingSocket.js";
 
 // Initializes Socket.IO on top of the existing HTTP server.
-// This does not touch any existing REST route/controller — it is purely additive.
 const initSocket = (httpServer) => {
   const io = new Server(httpServer, {
     cors: { origin: "*" },
@@ -14,37 +14,35 @@ const initSocket = (httpServer) => {
   io.on("connection", (socket) => {
     console.log(`Socket connected: ${socket.id}`);
 
-    // Lightweight identity handshake so we know if this socket belongs to a
-    // customer, a rider, or an anonymous/admin viewer.
-    socket.on("customer-connected", ({ userId }) => {
-      socket.userId = userId;
-      socket.role = "customer";
-      if (userId) socket.join(`customer:${userId}`);
+    // Each client proves who it is with its JWT. The id always comes from the
+    // verified token, never from an id sent in the message.
+    const identify = (role, token) => {
+      try {
+        const decoded = jwt.verify(token, process.env.JWT_SECRET);
+        const tokenRole = decoded.role || "customer";
+        if (!decoded.id || tokenRole !== role) throw new Error("wrong role");
+        socket.role = role;
+        socket.join(`${role}:${decoded.id}`);
+        return decoded.id;
+      } catch (e) {
+        socket.emit("error", { message: `Invalid ${role} token` });
+        return null;
+      }
+    };
+
+    socket.on("customer-connected", ({ token } = {}) => {
+      socket.userId = identify("customer", token);
     });
 
-    socket.on("rider-connected", ({ riderId, token }) => {
-      try {
-        if (token) jwt.verify(token, process.env.JWT_SECRET);
-      } catch (e) {
-        socket.emit("error", { message: "Invalid rider token" });
-        return;
-      }
-      socket.riderId = riderId;
-      socket.role = "rider";
-      if (riderId) socket.join(`rider:${riderId}`);
+    socket.on("rider-connected", ({ token } = {}) => {
+      socket.riderId = identify("rider", token);
     });
 
-    socket.on("store-connected", ({ storeId, token }) => {
-      try {
-        if (token) jwt.verify(token, process.env.JWT_SECRET);
-      } catch (e) {
-        socket.emit("error", { message: "Invalid store token" });
-        return;
-      }
-      socket.storeId = storeId;
-      socket.role = "store";
-      if (storeId) socket.join(`store:${storeId}`);
+    socket.on("store-connected", ({ token } = {}) => {
+      socket.storeId = identify("store", token);
     });
+
+    registerTrackingSocket(io, socket);
 
     socket.on("disconnect", () => {
       console.log(`Socket disconnected: ${socket.id}`);

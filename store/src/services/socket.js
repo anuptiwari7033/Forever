@@ -9,7 +9,15 @@ export const getSocket = (backendUrl) => {
   return socket;
 };
 
+let currentToken = null;
+
 export const identifyStore = (backendUrl, storeId, token) => {
   const s = getSocket(backendUrl);
-  s.emit("store-connected", { storeId, token });
+  const firstTime = currentToken === null;
+  currentToken = token;
+  const identify = () => s.emit("store-connected", { storeId, token: currentToken });
+
+  // identify now, and again whenever the socket reconnects
+  if (firstTime) s.on("connect", identify);
+  if (s.connected || !firstTime) identify();
 };

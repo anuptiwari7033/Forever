@@ -46,7 +46,7 @@ export const listCustomerOrders = async (req, res) => {
 export const getMinuteOrderById = async (req, res) => {
   try {
     const { orderId } = req.params;
-    const order = await minuteOrderModel.findById(orderId);
+    const order = await minuteOrderModel.findOne({ _id: orderId, userId: req.body.userId });
     if (!order) return res.json({ success: false, message: "Order not found" });
 
     const checkpoints = await trackingModel.find({ orderId }).sort({ date: 1 });
@@ -69,7 +69,9 @@ export const cancelMinuteOrder = async (req, res) => {
     }
 
     order.status = "cancelled";
+    order.pendingOfferRiderId = null;
     await order.save();
+    await orderService.releaseCancelledOrder(order);
 
     res.json({ success: true, order });
   } catch (e) {

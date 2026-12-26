@@ -1,4 +1,4 @@
-import mongoose, { mongo } from "mongoose";
+import mongoose from "mongoose";
 
 const orderSchema = new mongoose.Schema({
   userId: {
@@ -30,6 +30,10 @@ const orderSchema = new mongoose.Schema({
     type: Boolean,
     required: true,
     default: false,
+  },
+  stripeSessionId: {
+    type: String,
+    default: null,
   },
   date: {
     type: Number,
